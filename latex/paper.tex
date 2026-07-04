@@ -1,0 +1,440 @@
+% ============================================================
+% Adaptive Delta-Sync for Intermittent-Connectivity Educational Platforms
+% Converted from ../manuscript-draft.md (format conversion, not a rewrite).
+% Content, numbers, and claims are preserved; only typographic conventions
+% changed (em-dashes -> ---, "%" escaped, "~N" -> $\sim$N, "Nx" -> N$\times$,
+% inline code -> \texttt{}, pseudocode -> algorithmic environment).
+% In-text "\S X.Y" cross-references are literal text, not \ref-linked --
+% \label{} anchors are provided on every section/subsection below so they
+% CAN be converted to \ref{} throughout if the venue's copyeditor wants that.
+% Placeholders requiring input before submission are marked [PLACEHOLDER].
+% Compile: pdflatex paper && bibtex paper && pdflatex paper && pdflatex paper
+% ============================================================
+
+\documentclass[12pt,a4paper]{article}
+
+% === Core packages ===
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{times}
+\usepackage[margin=1in]{geometry}
+\usepackage{setspace}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{listings}
+\usepackage[round]{natbib}
+\usepackage{url}
+\usepackage{fancyhdr}
+\usepackage{caption}
+\usepackage{hyperref}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=black,
+  citecolor=black,
+  urlcolor=blue!60!black,
+  pdfauthor={Moch Mirza Ilham Tontowi},
+  pdftitle={Adaptive Delta-Sync for Intermittent-Connectivity Educational Platforms}
+}
+
+\bibliographystyle{apalike}
+
+% Professional camera-ready spacing. Switch to \doublespacing if the
+% target venue requires double-spaced manuscript-style review copies.
+\onehalfspacing
+\setlength{\parindent}{1.2em}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[R]{\small Adaptive Delta-Sync for Intermittent-Connectivity Educational Platforms}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\lstdefinestyle{proto}{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  columns=fullflexible,
+  frame=single,
+  backgroundcolor=\color{gray!5},
+  showstringspaces=false,
+  xleftmargin=1em,
+  xrightmargin=1em
+}
+
+\title{\textbf{Adaptive Delta-Sync for Intermittent-Connectivity Educational Platforms:\\
+A Simulation-Based Evaluation Against Full-State Synchronization}}
+\author{
+  Moch Mirza Ilham Tontowi$^{1}$ \\[4pt]
+  \small $^{1}$Yayasan Pendidikan Sains Averos \\
+  \small \href{mailto:mirza.tontowi@smaaveros.sch.id}{mirza.tontowi@smaaveros.sch.id}
+}
+\date{}
+
+\begin{document}
+
+\maketitle
+\thispagestyle{fancy}
+
+\begin{abstract}
+\noindent
+Educational platforms deployed in geographically remote, infrastructure-limited regions face a failure mode distinct from low bandwidth: intermittent connectivity, in which a device repeatedly loses and regains its connection entirely rather than merely transferring data slowly. This study examines that problem in a deployed junior-secondary mathematics certification platform (MLU) serving schools in Eastern Indonesia, whose existing architecture tolerates disconnection while a student is answering a timed, 40-question assessment but concentrates all risk into a single, untried final submission at the end of the session --- precisely the moment when a shared classroom uplink is most contended. We design an adaptive delta-synchronization algorithm that transmits only coalesced, per-question answer changes since the last acknowledged sync, using an idempotent, sequence-stamped update rule to tolerate retries under a flaky connection, and evaluate it through a discrete-event simulation against two full-state baselines --- one replicating the platform's current end-of-session-only behavior, one representing a naive periodic full re-synchronization --- under five connectivity scenarios modeled as genuine disconnect/reconnect cycles rather than bandwidth throttling alone (450 simulated sessions total). Delta-sync matched the naive periodic baseline's data-preservation guarantee --- recovering 100\% of a student's answered questions server-side even when final grading itself failed to complete --- while transmitting 3.6--4.3$\times$ a single end-of-session submission's payload, versus the naive periodic baseline's 28--121$\times$. Decomposition across the two baselines shows the resilience gain stems from synchronizing periodically at all, while the transfer-efficiency gain is specifically attributable to coalescing changes rather than resending full state. The design is scoped to single-session resilience, consistent with the platform's account-free architecture, and its results are simulation-based; field validation and resolution of the server-side statelessness tradeoff required for production deployment remain future work.
+
+\vspace{6pt}
+\noindent
+\textit{Keywords:} delta synchronization; intermittent connectivity; offline-first systems; educational technology; conflict-free replicated data types; resource-constrained deployment; disconnection-tolerant computing
+\end{abstract}
+
+\vspace{6pt}
+
+% ============================================================
+\section{Introduction}
+\label{sec:intro}
+
+\subsection{Background: intermittent connectivity is a distinct problem from low bandwidth}
+\label{sec:intro-background}
+
+Educational technology deployed in geographically dispersed, infrastructure-limited regions is routinely discussed in terms of bandwidth --- slow connections, limited data plans, expensive mobile data. This framing understates a second, distinct failure mode that matters just as much in practice: \textbf{intermittent connectivity}, where a device does not merely transfer data slowly but repeatedly loses and regains its connection entirely, on timescales ranging from seconds to several minutes. Indonesian schools illustrate both problems simultaneously and unevenly: documented reviews of information-technology-based learning in Indonesia report persistent gaps in device availability and internet access that are markedly worse in regions such as Kalimantan and Sulawesi than in Java \citep{RasiminEtAl2024}, and the broader literature on information and communication technology for development has long treated intermittent, delay-tolerant connectivity in rural and remote areas as an engineering constraint distinct from bandwidth scarcity, worth designing around rather than merely tolerating \citep{GalatiEtAl2014}. A synchronization mechanism tuned only for ``slow'' networks --- one that assumes a connection is present but sluggish --- can behave arbitrarily badly under ``on-again, off-again'' conditions if it was never tested against that failure mode specifically. This distinction motivates the present paper's choice, developed in the Methods section, to simulate connectivity as a genuine UP/DOWN state machine rather than as bandwidth throttling alone.
+
+\subsection{Motivating case: a certification platform for junior secondary mathematics}
+\label{sec:intro-case}
+
+This paper's design and evaluation are grounded in an existing, deployed platform --- referred to here as MLU --- a web application through which junior secondary (MTs) students in an Eastern Indonesian school complete a ten-level mathematics certification, each level a 40-question, 60-minute timed assessment resulting in a digitally signed certificate on passing. MLU's own architecture already reflects an awareness of the intermittent-connectivity problem described above: the question set and a random seed are delivered to the student's device in a single request at the start of the session, after which the student can continue answering entirely offline --- the exam does not depend on a live connection to proceed. This is a deliberate and effective mitigation for the \textit{input} side of intermittent connectivity. It leaves one side of the problem unaddressed: the \textit{output} side. All forty answers are transmitted in a single request only once, at the end of the session, and if that single request fails to complete before a short grace window elapses, none of the completed work is recorded. This is also structurally the moment of highest risk: a fixed-duration exam administered to a whole classroom concentrates every student's final submission attempt into the same few minutes, on a single shared uplink, which is precisely when contention --- and therefore the chance of a drop --- is highest. The platform's own design notes acknowledge the possibility of unreliable connections during the exam and rely on the front-loaded question set to work around it; they do not extend the same treatment to submission. This asymmetry --- input synchronized once and safely, output synchronized once and fragile --- is the concrete, motivating gap this paper addresses.
+
+\subsection{Related approaches to offline-tolerant and disconnection-resilient systems}
+\label{sec:intro-related}
+
+The general problem of keeping a system usable and eventually consistent across disconnection is not new. Bayou, an early replicated storage system, was explicitly designed for devices that continue operating while disconnected and reconcile changes on reconnection, using application-aware conflict resolution rather than treating any two updates as either identical or irreconcilable \citep{TerryEtAl1995}. The subsequent formalization of Conflict-free Replicated Data Types generalized a class of update rules guaranteed to converge across replicas without coordination \citep{ShapiroEtAl2011}, and ``local-first'' software design has more recently reframed offline-tolerant, user-owned data as a first-class design goal for applications generally, not just a specialized systems-research concern \citep{KleppmannEtAl2019}. Within education technology specifically, this concern has been operationalized before: Kolibri, an open-source offline-first learning platform now deployed across more than thirty countries, demonstrates that content delivery can be made fully viable without continuous connectivity at meaningful scale \citep{LearningEquality2026}, and contemporaneous exploratory work continues to target low-connectivity educational software specifically, including at least one 2026 preprint proposing an offline-capable architecture for AI-assisted adaptive learning \citep[unreviewed preprint]{WalusimbiEtAl2026}. What is comparatively absent from this literature is a \textit{quantified} treatment of the narrower problem this paper addresses: not offline content delivery, and not general multi-writer replicated storage, but the bidirectional, time-boxed, single-session case of a student's in-progress answers needing to survive disconnection during a fixed-duration, high-stakes assessment, measured against a naive full-state-sync alternative under a connectivity model that includes genuine disconnect/reconnect cycles rather than throttled bandwidth alone.
+
+\subsection{Research objectives}
+\label{sec:intro-objectives}
+
+This paper designs and evaluates a delta-synchronization mechanism scoped specifically to that gap, guided by three questions:
+
+\begin{enumerate}[label=(\arabic*), leftmargin=2em]
+  \item \textbf{(Efficiency)} Relative to naive full-state synchronization --- both a single end-of-session transmission and a naive periodic full re-send --- how much data transfer does a coalesced, per-question delta-sync mechanism require to achieve equivalent or better resilience?
+  \item \textbf{(Resilience)} Under simulated intermittent connectivity of varying severity, what fraction of a student's completed work is recoverable if the device becomes permanently unreachable at the exact moment the exam window closes, under each synchronization strategy?
+  \item \textbf{(Attribution)} Of any resilience improvement observed, how much is attributable simply to synchronizing periodically rather than once at the end, versus specifically to transmitting only what changed rather than the full answer state on each synchronization attempt?
+\end{enumerate}
+
+The third question matters because it is possible to gain resilience naively (by syncing the full state repeatedly) at a transfer cost that may be unacceptable in a metered, shared, or bandwidth-constrained deployment context --- the paper is specifically interested in whether delta-sync can obtain the same resilience at markedly lower cost, not merely in whether periodic synchronization helps at all.
+
+\subsection{Scope and contribution}
+\label{sec:intro-scope}
+
+Consistent with the platform's existing design --- which deliberately has no student accounts and treats a page refresh as a full restart, in part as an anti-cheating measure --- this paper scopes its algorithm and evaluation to \textbf{single-session resilience}: surviving disconnection and reconnection within one student's one active attempt at one assessment level, not resuming a session across accounts or devices. This is a narrower problem than the general replicated-storage literature addresses (\S\ref{sec:intro-related}), and that narrowing is what permits a simple, idempotent, sequence-stamped last-write-wins conflict rule rather than a general-purpose merge framework --- a design choice justified in full in the Methods section. Within that scope, this paper contributes: (1) a delta-synchronization algorithm design for timed, single-session educational assessments, including its representation of change, sync-triggering, and conflict-handling rules; (2) a discrete-event simulation harness that models intermittent connectivity as disconnect/reconnect cycles rather than bandwidth throttling alone, built independently of and without modifying the live platform that motivated it; and (3) a quantified, decomposed comparison of delta-sync against two full-sync baselines --- one matching the platform's actual current behavior, one representing a naive periodic alternative --- across five connectivity scenarios, isolating the specific contribution of delta-coalescing from the more general benefit of syncing at all.
+
+\subsection{Paper organization}
+\label{sec:intro-organization}
+
+Section~\ref{sec:design} details the delta-sync algorithm design and the rationale for each design choice, including the scope decision separating single-session resilience from cross-session resumability. Section~\ref{sec:methods} describes the simulation methodology: the connectivity and student-behavior models, the two full-sync baselines, and the metrics collected. Section~\ref{sec:results} reports efficiency and resilience results across five connectivity scenarios. Section~\ref{sec:discussion} discusses the mechanism behind the observed results, situates them against the related work introduced above, and states the practical and architectural implications --- including a tradeoff this design requires that is not resolved within this paper's scope. Section~\ref{sec:limitations} states limitations, and Section~\ref{sec:futurework} outlines future work.
+
+% ============================================================
+\section{Algorithm design}
+\label{sec:design}
+
+\subsection{Scope}
+\label{sec:design-scope}
+
+Consistent with \S\ref{sec:intro-scope}, the algorithm is scoped to single-session resilience: surviving disconnection and reconnection within one student's one active attempt at one 40-question, 60-minute assessment level, not resumability across accounts, devices, or independent attempts. This scope decision was made deliberately before implementation, on the grounds that the motivating platform (\S\ref{sec:intro-case}) has no persistent student accounts by design, and follows directly from that constraint rather than being imposed on it. One consequence, developed in \S\ref{sec:design-conflict}, is that conflict resolution in this design only ever has to arbitrate between a client's own retried messages, not between two independent writers.
+
+\subsection{Change representation}
+\label{sec:design-representation}
+
+The unit of synchronization is a single answer to a single assessment question. Each local mutation is modeled as a discrete change event:
+
+\begin{lstlisting}[style=proto]
+{ qid: string, value: string | null, seq: integer, clientTs: number }
+\end{lstlisting}
+
+\texttt{seq} is a per-session, monotonically increasing integer incremented once per local mutation, including clearing a previously entered answer (\texttt{value: null}). It is deliberately a local logical clock rather than a wall-clock timestamp, so that ordering remains well-defined even on devices with an incorrect system clock --- a realistic concern for unmanaged school hardware. The client maintains three pieces of state: a map of current answers, a map of each question's latest local \texttt{seq}, and a map of the highest \texttt{seq} per question that the server has acknowledged. A question is considered \textit{dirty} --- eligible for transmission --- whenever its local \texttt{seq} exceeds its last-acknowledged \texttt{seq}.
+
+This representation directly encodes the design's central efficiency mechanism: \textbf{coalescing}. If a student selects one answer, reconsiders, and selects another before the next synchronization opportunity, only the latest value is ever recorded as dirty for that question; the intermediate value is never transmitted. Because timed multiple-choice assessments plausibly involve non-trivial rates of answer revision, coalescing is expected to account for a meaningful share of the transfer-volume reduction relative to any full-state approach, which by construction always transmits the current value of every previously answered question whether it changed or not.
+
+\subsection{Synchronization protocol}
+\label{sec:design-protocol}
+
+A synchronization attempt is triggered on a fixed periodic interval while the session is active, immediately upon detecting that connectivity has been restored after an outage, and mandatorily once at the session deadline (with retries continuing into a bounded post-deadline grace period). Algorithm~\ref{alg:sync-trigger} specifies the trigger handler.
+
+\begin{algorithm}[H]
+\caption{Delta-sync trigger handler}
+\label{alg:sync-trigger}
+\begin{algorithmic}[1]
+\Procedure{OnSyncTrigger}{$isFinal$}
+    \State $dirty \gets \{\, qid : localSeq[qid] > ackedSeq[qid] \,\}$
+    \If{$dirty = \emptyset$ \textbf{and not} $isFinal$}
+        \State \Return \Comment{zero-byte no-op}
+    \EndIf
+    \State $payload \gets \{\, sessionToken,\ changes: [(qid, value[qid], localSeq[qid]) : qid \in dirty] \,\}$
+    \If{$isFinal$}
+        \State $payload.metadata \gets \{\, name,\ class,\ gradeNow = \textbf{true} \,\}$
+    \EndIf
+    \State $result \gets \Call{AttemptTransmit}{payload}$
+    \If{$result.success$}
+        \For{\textbf{each} $(qid, \_, seq) \in payload.changes$}
+            \If{$localSeq[qid] = seq$} \Comment{unchanged since payload built}
+                \State $ackedSeq[qid] \gets seq$
+            \EndIf
+        \EndFor
+        \If{$isFinal$}
+            \State $sessionGraded \gets \textbf{true}$
+        \EndIf
+    \EndIf
+    \Comment{on failure: dirty state is left untouched for the next trigger}
+\EndProcedure
+\end{algorithmic}
+\end{algorithm}
+
+The explicit no-op branch when nothing is dirty is a deliberate efficiency property, not an incidental one: unlike a naive periodic full-state approach, a delta-sync client incurs zero transfer cost on ticks where the student has not changed anything, which matters because most of a 60-minute session's periodic ticks are expected to find no new dirty state (a student reads a question, thinks, and answers only occasionally relative to the sync interval).
+
+\subsection{Conflict resolution}
+\label{sec:design-conflict}
+
+Because the design is scoped to a single writer (\S\ref{sec:design-scope}), the only ordering hazard is a client's own retries under a flaky connection --- for instance, a delta message that the server actually received, but whose acknowledgment was lost, prompting the client to resend a duplicate message; or two messages arriving out of the order in which they were sent. This is resolved with an idempotent last-write-wins rule keyed on the local sequence number described in \S\ref{sec:design-representation}: the server retains, per question, only the value with the highest \texttt{seq} it has seen, and applies an incoming change only if its \texttt{seq} exceeds what is already stored. Re-applying an identical message is therefore a no-op, and a stale, out-of-order message cannot overwrite a value the server has already recorded from a later edit. This rule is a considerably narrower instrument than the general conflict-free replicated data type framework it borrows its idempotence property from \citep{ShapiroEtAl2011}, or the disconnection-tolerant merge behavior of systems such as Bayou \citep{TerryEtAl1995}: it is sufficient here specifically because there is only ever one writer to reconcile against, not because the underlying problem of concurrent writes has been solved in general. Extending this design to resolve genuine concurrent edits from two independent sessions --- outside this paper's scope --- is noted as future work (\S\ref{sec:futurework}) rather than claimed here.
+
+\subsection{Local durability as a precondition}
+\label{sec:design-durability}
+
+Network delta-sync is only capable of protecting work that survives a device- or browser-level interruption long enough to be sent at all. The design therefore treats client-side local durability --- mirroring every answer mutation to on-device storage synchronously, before any network transmission is attempted --- as a necessary precondition layer beneath the network protocol described above, not as part of the network delta-sync contribution itself. This local layer is assumed reliable throughout the evaluation in \S\ref{sec:methods}--\ref{sec:results} (browser storage failures are outside this study's fault model; see Limitations, \S\ref{sec:lim-byte}) and is not itself the object of measurement --- the experiments in \S\ref{sec:methods}--\ref{sec:results} isolate and measure only the network leg of the synchronization problem.
+
+% ============================================================
+\section{Simulation methodology}
+\label{sec:methods}
+
+\subsection{Rationale for a simulation-based evaluation}
+\label{sec:methods-rationale}
+
+Evaluating a synchronization algorithm's behavior under intermittent connectivity by instrumenting real devices in an operating classroom raises practical and ethical obstacles (interfering with an actual certification exam) that a controlled, repeatable simulation avoids, at the cost of external validity that is addressed directly in the Limitations section (\S\ref{sec:lim-sim}). All results reported in \S\ref{sec:results} were produced by a discrete-event simulation implemented in Node.js, in which every algorithm under test is evaluated against an identical, precomputed connectivity trace and an identical synthetic student answer-entry schedule, so that the choice of synchronization strategy is the only variable that differs between conditions in a given trial.
+
+\subsection{Connectivity model}
+\label{sec:methods-connectivity}
+
+Connectivity is represented as an alternating sequence of UP and DOWN intervals rather than a constantly-available link with variable bandwidth, because the motivating failure mode (\S\ref{sec:intro-background}) is disconnection itself, not merely throughput. Interval durations are drawn from a log-normal distribution parameterized by a configured mean, so that a given scenario produces varied, non-metronomic disconnect/reconnect timing rather than a fixed duty cycle. Bandwidth and the up/down duration means may additionally drift linearly over the course of a session, used to represent a classroom uplink under growing device contention as an exam progresses. Five scenarios were defined a priori: a stable-connectivity control, a throttled-but-steady condition isolating bandwidth effects from disconnection effects, two intermittent conditions differing in the timescale of disconnection (frequent short drops versus long drops), and a degrading condition in which both duration and bandwidth parameters worsen over the session. Scenario parameters (Table~\ref{tab:scenarios}, drawn from \url{prototype/scenarios.js}) were chosen to be qualitatively consistent with the connectivity behavior described in the motivating platform's own design notes and in the developing-region connectivity literature (\S\ref{sec:intro-background}, \S\ref{sec:intro-related}), but were not calibrated against a measured connectivity trace from a participating school; this is stated explicitly as a limitation (\S\ref{sec:lim-sim}) and not implied to be more than a plausible approximation.
+
+Given a precomputed trace, whether and how a given transmission attempt succeeds is determined by a deterministic function of the attempt's start time and payload size: if the link is down at the moment of transmission, the attempt fails immediately with no bytes transmitted (a clean pre-flight rejection); if the link is up but transitions to down before the transmission --- computed from configured latency, jitter, and bandwidth --- would have completed, the attempt fails partway through, with bytes counted in proportion to elapsed transmission time (a mid-flight drop, and a real data cost even though the transmission ultimately failed); otherwise the attempt succeeds. This function is evaluated identically for every algorithm under test against the same precomputed trace (\url{prototype/network-sim.js}).
+
+\begin{table}[H]
+\centering
+\caption{Connectivity scenario parameters (reproduced from \url{prototype/scenarios.js}).}
+\label{tab:scenarios}
+\small
+\begin{tabular}{@{}p{2.4cm}p{3.0cm}p{2.9cm}p{4.4cm}@{}}
+\toprule
+\textbf{Scenario} & \textbf{Mean up / down duration} & \textbf{Bandwidth} & \textbf{Notes} \\
+\midrule
+Stable & $\sim$4~h / 1~s (effectively always up) & 2{,}000{,}000~B/s & Control condition \\
+Throttled-only & $\sim$4~h / 1~s (effectively always up) & 20{,}000~B/s & Isolates bandwidth from disconnection \\
+Intermittent (frequent) & 90~s / 15~s & 100{,}000~B/s & Flaky wifi/hotspot analogue \\
+Intermittent (long) & 5~min / 3~min & 50{,}000~B/s & Rural cellular backhaul analogue \\
+Degrading & 90~s $\rightarrow$ 45~s / 15~s $\rightarrow$ 240~s & 100{,}000 $\rightarrow$ 15{,}000~B/s & Classroom contention worsening over session \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Synthetic student model}
+\label{sec:methods-student}
+
+A synthetic answer-entry schedule was generated per trial, independent of the connectivity trace but drawn from the same overall seed, representing when each of the assessment's 40 questions (25 directly computed items, 15 contextualized word problems, matching the motivating platform's actual per-level composition) is first answered, spread across the session window in randomized rather than sequential question order. Approximately 25\% of questions additionally receive a later revision event, representing a student changing an earlier answer before the session ends (\url{prototype/student-sim.js}). The same generated schedule is applied to every algorithm within a trial, so that differences in outcome are attributable to synchronization strategy rather than to variation in student behavior between conditions. The model assumes every synthetic student completes all 40 questions within the session window; this simplification, and its likely effect on the comparison, is discussed in \S\ref{sec:lim-student}.
+
+\subsection{Compared algorithms}
+\label{sec:methods-algorithms}
+
+Three synchronization strategies were evaluated against the identical trace and schedule pairs described above:
+
+\begin{itemize}[leftmargin=1.8em]
+  \item \textbf{Delta-sync} --- the algorithm described in \S\ref{sec:design}.
+  \item \textbf{Baseline A (current platform behavior)} --- a single full-answer-set transmission attempted only at the session deadline, retried in full, with no periodic synchronization during the session; matches the motivating platform's actual current behavior (\S\ref{sec:intro-case}).
+  \item \textbf{Baseline B (naive periodic full-sync)} --- synchronizes on the same periodic schedule as delta-sync, but transmits the complete current answer set on every attempt rather than only the changes since the last acknowledgment, isolating the transfer-volume effect of coalescing (\S\ref{sec:design-representation}) from the resilience effect of synchronizing periodically at all.
+\end{itemize}
+
+All three algorithms share a common post-deadline grace period during which retries continue before a session is considered permanently unsynchronized (\url{prototype/full-sync-client.js}, \url{prototype/delta-client.js}).
+
+\subsection{Wire-size model}
+\label{sec:methods-wiresize}
+
+Because no real network capture exists for a protocol that does not yet operate in production, payload sizes are estimated rather than measured: a fixed per-message envelope, a fixed per-changed-question cost for delta messages, a fixed per-answered-question cost for full-snapshot messages, and fixed costs for final-submission metadata, acknowledgments, and the signed certificate returned on a passing grade (\url{prototype/encoding.js}). These constants are applied identically across all three algorithms, so relative comparisons between algorithms are not sensitive to the specific constants chosen, though absolute byte figures should be read as estimates rather than measured network traffic (\S\ref{sec:lim-byte}).
+
+\subsection{Experimental design and metrics}
+\label{sec:methods-design}
+
+Each of the five connectivity scenarios was run for 30 independently seeded trials, each trial producing one connectivity trace and one student answer schedule shared across all three algorithms, yielding 450 simulated sessions in total. For each run, the following were recorded: total uplink bytes transmitted (including bytes consumed by failed or partially completed attempts, since these represent a real data cost even without a successful outcome); the number of synchronization attempts and their success/failure counts; whether a final grading submission was successfully acknowledged within the session deadline plus grace period; and the proportion of the student's actually-answered questions that were durably recorded server-side at the conclusion of the trial --- the direct measure of how much completed work would survive a device failure at that exact moment. All simulation code, scenario definitions, and the orchestration script producing the reported aggregates are available in \url{prototype/} and are fully reproducible from fixed seeds (\url{prototype/run-experiment.js}); raw per-trial output is retained in \url{measurements/results.csv}.
+
+% ============================================================
+\section{Results}
+\label{sec:results}
+
+\subsection{Experimental overview}
+\label{sec:results-overview}
+
+Three synchronization strategies were evaluated under five simulated connectivity conditions, each replicated across 30 independently seeded trials: \textbf{Baseline A}, replicating the exam platform's current production behavior of a single end-of-session submission carrying the complete answer set, retried in full on failure; \textbf{Baseline B}, a naive periodic full-state synchronization that resends the entire answer set at a fixed 15-second interval; and the proposed \textbf{delta-sync} algorithm, which transmits only coalesced, per-question changes since the last acknowledged sync, using an idempotent sequence-stamped write to tolerate retries. Each trial simulated a complete 60-minute test session followed by a 5-minute post-deadline grace window, during which a client already attempting to submit continues retrying against the same connectivity trace. For every trial, the three algorithms were run against an identical precomputed connectivity trace and an identical synthetic answer-entry schedule (40 questions, $\sim$25\% revised at least once), isolating the sync strategy as the only independent variable. Reported metrics are uplink bytes transferred, sync-attempt success rate, end-to-end grading success rate, and the fraction of a student's answered questions recoverable server-side had the device failed at the instant the exam window closed.
+
+\subsection{Transfer efficiency under stable and bandwidth-constrained conditions}
+\label{sec:results-efficiency}
+
+Under the \textit{stable} and \textit{throttled-only} scenarios --- where connectivity never dropped and only available bandwidth varied --- all three algorithms achieved a 100\% sync-attempt success rate and a 100\% grading success rate (Table~\ref{tab:summary}). Baseline A required, by construction, a single 1{,}030-byte transmission per session. Delta-sync required 49.2 sync attempts on average and transferred 4{,}448~$\pm$~170 bytes (mean~$\pm$~SD) --- 4.3$\times$ Baseline A's payload --- reflecting the fixed per-message envelope cost paid on each of the $\sim$49 non-empty periodic ticks over the hour. Baseline B, transmitting the full accumulating answer set on every one of 240 periodic ticks, transferred 124{,}672~$\pm$~176 bytes: 28.0$\times$ delta-sync's volume and 121.1$\times$ Baseline A's, for no additional resilience benefit under a connection that in this scenario never actually failed. This establishes the efficiency cost of naive periodic synchronization when connectivity is not, in fact, the limiting factor, and quantifies the byte overhead delta-sync pays, relative to a single end-of-session submission, purely to maintain incremental checkpoints throughout the session.
+
+\subsection{Behavior under intermittent connectivity}
+\label{sec:results-intermittent}
+
+Introducing disconnect/reconnect cycles changed the picture substantially (Table~\ref{tab:summary}). Under \textit{intermittent\_frequent} (mean 90~s up / 15~s down), per-attempt success rates fell for all three algorithms (delta-sync 84.8\%, Baseline A 92.8\%, Baseline B 87.4\%), and delta-sync's higher attempt frequency meant more of those attempts were exposed to a down period, lowering its raw per-attempt success rate relative to Baseline A's few, well-timed retries. Under \textit{intermittent\_long} (mean 5~min up / 3~min down) --- closer to a rural cellular backhaul flapping for minutes at a time --- per-attempt success rates dropped further across the board (delta-sync 34.0\%, Baseline A 65.7\%, Baseline B 62.8\%), and delta-sync's uplink volume fell to 3{,}683~$\pm$~308 bytes as longer outage periods suppressed the number of periodic ticks that found a live connection to use. Despite the lower per-attempt success rate, \textbf{grading success remained at 100\% for all three algorithms} in both intermittent scenarios, indicating the 5-minute grace window was sufficient to eventually land a final submission under these particular connectivity parameters.
+
+\subsection{Data preservation under connectivity failure}
+\label{sec:results-preservation}
+
+The \textit{degrading} scenario --- connectivity worsening over the session, modeling growing device contention on a single classroom uplink as the exam progresses --- is where the algorithms diverge on the outcome that matters most for a summative assessment: whether a student's completed work survives. Grading success fell to 93.3\% for all three algorithms (2 of 30 trials never landed a final submission within the grace window; seeds 17 and 21). The consequence of that failure, however, was not the same across algorithms. Under Baseline A's all-or-nothing model, a failed final submission left \textbf{0\% of the student's answers recoverable} server-side in both of those trials --- the connection was unavailable at every retry attempt during the entire grace window, and not one byte of the completed session ever left the device (uplink~$=$~0 in both cases). Baseline B and delta-sync both preserved \textbf{100\% of answered questions server-side in all 30 trials}, including the two where their own final ``grade me now'' call also failed to land --- for Baseline B because an earlier periodic full-state transmission had already succeeded and captured the complete answer set before connectivity worsened further, and for delta-sync because the individual answer deltas had already been acknowledged incrementally throughout the session. In these particular trials, then, periodic synchronization of \textit{any} kind --- naive or delta-based --- was sufficient to prevent total data loss; Baseline A's single end-of-session transmission was the only strategy exposed to it. The distinguishing question between Baseline B and delta-sync is therefore not \textit{whether} work is preserved here, but at what transfer cost (\S\ref{sec:results-decomposition}).
+
+\subsection{Decomposing the source of improvement}
+\label{sec:results-decomposition}
+
+Comparing Baseline A, Baseline B, and delta-sync jointly isolates two independent sources of resilience gain. Moving from a single end-of-session submission (Baseline A) to \textit{any} form of periodic synchronization (Baseline B or delta-sync) is what converts an all-or-nothing failure mode into one where a late, terminal disconnection no longer erases the session --- both periodic strategies preserved 100\% of answered questions in every \textit{degrading} trial, against Baseline A's two complete losses. That resilience gain, however, is not free for Baseline B: reproducing it with naive full-state sync cost 93.3\%--96.4\% more uplink bytes than delta-sync across scenarios (Table~\ref{tab:summary}), because periodic full-state sync retransmits every previously-recorded answer on every cycle regardless of whether it changed. Delta-sync's coalesced, per-question change tracking reproduces Baseline B's resilience benefit in full while keeping uplink volume within 3.6$\times$--4.3$\times$ of Baseline A's theoretical minimum. This decomposition supports the paper's central claim: the efficiency benefit of delta-sync is not a byproduct of syncing less often than a resilient baseline would --- it syncs just as often --- but specifically of transmitting only what changed on each of those cycles.
+
+\begin{table}[H]
+\centering
+\caption{Summary metrics by scenario and algorithm ($n=30$ seeds each).}
+\label{tab:summary}
+\footnotesize
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llrrrrr@{}}
+\toprule
+\textbf{Scenario} & \textbf{Algorithm} & \textbf{Uplink bytes (mean)} & \textbf{Attempts (mean)} & \textbf{Success rate} & \textbf{Grading success} & \textbf{Data preserved} \\
+\midrule
+Stable & Delta-sync  & 4{,}448   & 49.2  & 100.0\% & 100.0\% & 100.0\% \\
+Stable & Baseline A  & 1{,}030   & 1.0   & 100.0\% & 100.0\% & 100.0\% \\
+Stable & Baseline B  & 124{,}672 & 240.0 & 100.0\% & 100.0\% & 100.0\% \\
+\addlinespace
+Intermittent (long) & Delta-sync  & 3{,}683  & 110.8 & 34.0\% & 100.0\% & 100.0\% \\
+Intermittent (long) & Baseline A  & 1{,}030  & 4.1   & 65.7\% & 100.0\% & 100.0\% \\
+Intermittent (long) & Baseline B  & 80{,}204 & 250.1 & 62.8\% & 100.0\% & 100.0\% \\
+\addlinespace
+Degrading & Delta-sync  & 3{,}536  & 134.8 & 25.8\% & 93.3\% & \textbf{100.0\%} \\
+Degrading & Baseline A  & 961      & 8.8   & 31.0\% & 93.3\% & \textbf{93.3\%} \\
+Degrading & Baseline B  & 52{,}401 & 267.8 & 46.4\% & 93.3\% & 100.0\% \\
+\bottomrule
+\end{tabular}%
+}
+\vspace{4pt}
+\parbox{\textwidth}{\footnotesize \textit{Note.} Throttled-only and intermittent-frequent rows omitted from this table for space --- see \url{measurements/summary.md} for the complete five-scenario table.}
+\end{table}
+
+% ============================================================
+\section{Discussion}
+\label{sec:discussion}
+
+\subsection{What the central finding does and does not show}
+\label{sec:disc-central}
+
+The headline result (\S\ref{sec:results-preservation}) is that under a degrading-connectivity scenario, the platform's current production behavior --- a single end-of-session submission --- lost 100\% of a student's work in the two trials where that submission never landed, while both periodic strategies (naive full-sync and delta-sync) preserved 100\%. This is a real and, for a summative assessment platform, practically important distinction: the difference between ``any progress at all'' and ``nothing.'' It is not evidence that delta-sync improves the \textit{probability} of eventually grading a session --- in these experiments grading success was statistically identical across all three algorithms in every scenario (Table~\ref{tab:summary}), because the outcome is dominated by whether the connectivity trace allows \textit{any} successful transmission within the grace window, not by which algorithm is doing the transmitting. What delta-sync changes is the \textit{consequence} of an eventual grading failure, and the \textit{cost} of avoiding that consequence --- which is the paper's actual contribution (\S\ref{sec:disc-mechanism}).
+
+\subsection{Mechanism: why coalescing, not just periodicity, is the contribution}
+\label{sec:disc-mechanism}
+
+\S\ref{sec:results-decomposition} decomposed the improvement into two independent effects. Periodicity alone --- syncing repeatedly rather than once --- is what converts an all-or-nothing failure mode into a partial-credit one; a naive implementation gets this for free by resending the full state on a timer. But naive periodic full-sync paid for that resilience with 28$\times$ delta-sync's transfer volume in the stable scenario and 93--96\% more bytes than delta-sync across every scenario tested. Delta-sync's contribution is narrower and more specific than ``sync often'': it is the coalesced, per-question change log (\S\ref{sec:design-representation}) combined with an idempotent, sequence-stamped apply rule on the receiving end (\S\ref{sec:design-conflict}) that lets a client sync exactly as often as a naive implementation while paying only for what actually changed since the last acknowledgment. This is a restatement, in this domain's terms, of the general delta-encoding argument that transmitting only what changed is cheaper than retransmitting full state \citep{TridgellMackerras1996}, combined with the idempotent-update principle formalized for eventually consistent replicated systems by \citet{ShapiroEtAl2011} and demonstrated for weakly connected, disconnection-tolerant storage by \citet{TerryEtAl1995} in the Bayou system --- a closer historical precedent to this paper's actual problem than CRDT theory alone, since Bayou was explicitly designed around devices that keep working through disconnection and reconcile on reconnect. This paper's scope (\S\ref{sec:lim-scope}: single-session, single-writer) is a deliberately narrower problem than Bayou's general weakly-connected replicated storage, which is what makes the simple sequence-stamped last-write-wins rule sufficient here rather than a full conflict-resolution framework. What this experiment adds is a quantified instance of the delta-vs-full-state argument in a specific, realistic instructional setting (a 40-item timed assessment) under a connectivity model that includes genuine disconnect/reconnect cycles rather than bandwidth throttling alone.
+
+\subsection{Practical implications for MLU and the Eastern Indonesia deployment context}
+\label{sec:disc-practical}
+
+MLU's own architecture already anticipated intermittent connectivity and solved the \textit{input} side of the problem: because the question set and seed are delivered in full at the start of the session, a student can keep working through a connectivity outage without needing the network at all. What remains exposed is the \textit{output} side --- the single, all-or-nothing submission at the end, at precisely the moment (session deadline, whole classroom finishing near simultaneously) when the shared uplink is most likely to be contended. The results here suggest that closing that gap does not require adopting the heavier, byte-expensive naive-periodic pattern; a coalesced delta approach gets the same worst-case protection at roughly a third to a quarter of Baseline B's transfer cost, which matters directly in a context where mobile data is often metered and school infrastructure is shared across many devices at once.
+
+\subsection{The stateless-backend tradeoff this design requires}
+\label{sec:disc-tradeoff}
+
+This benefit is not free of architectural cost, and that cost is flagged, not resolved, here: making delta-sync meaningful requires \textit{some} server-side accumulation of partial-session state between the start and end of an attempt, which is a departure from a deliberately stateless backend design of the kind MLU currently uses. The prototype sidesteps this by keeping the partial-state buffer entirely inside the Node.js research harness (\url{prototype/sim-server.js}), so the measurements in \S\ref{sec:results} say nothing about the operational cost, privacy posture, or attack surface of adding a real ephemeral buffer (e.g., a TTL'd key-value store entry) to a production backend. Any move from this prototype toward production deployment needs that decision made explicitly and evaluated on its own terms (auto-expiry correctness, whether an opaque session token can be correlated with student identity before the final submit, cost at classroom scale) --- it is not automatically justified by the transfer-efficiency numbers in this paper alone.
+
+\subsection{A cost the byte metric does not capture}
+\label{sec:disc-cost}
+
+Delta-sync's periodic ticks (\S\ref{sec:results-efficiency}: $\sim$49 non-empty attempts per session in the stable scenario, more under intermittent conditions) mean more radio/network activations than Baseline A's single attempt. On the low-cost Android tablets and shared classroom devices typical of the deployment context, each network activation has an energy and (on cellular data) a per-connection latency cost that a pure bytes-transferred metric does not represent. This experiment did not measure it. A meaningful extension would instrument attempt \textit{frequency} as its own cost dimension, not folded into bytes, particularly if the periodic interval (fixed at 15~s throughout this study) were tuned more aggressively for byte savings at the expense of even more frequent wake-ups (\S\ref{sec:fw-energy}).
+
+% ============================================================
+\section{Limitations}
+\label{sec:limitations}
+
+\subsection{Simulation, not a field trial}
+\label{sec:lim-sim}
+
+Every number in \S\ref{sec:results} comes from a discrete-event simulation (\url{prototype/run-experiment.js}), not from instrumented devices in an actual classroom. The connectivity scenarios (\url{prototype/scenarios.js}) are researcher-specified parameterizations (e.g., ``mean 5~min up / 3~min down'' for the intermittent-long scenario) chosen to be \textit{plausible} for rural Eastern Indonesian connectivity based on the qualitative description in the motivating platform's own design notes, not calibrated against a measured connectivity trace from a participating school. The relative ordering of the three algorithms (delta-sync $\ll$ Baseline B in bytes; Baseline A uniquely exposed to total loss) is a structural property of the algorithms and should replicate under different parameters, but the specific percentages in Table~\ref{tab:summary} should not be read as predictions of real classroom outcomes.
+
+\subsection{Synthetic student and answer-entry model}
+\label{sec:lim-student}
+
+The synthetic student (\url{prototype/student-sim.js}) always answers all 40 questions within the session window, with a fixed $\sim$25\% chance of revising any given answer. Real students may leave questions blank under time pressure, revise at different rates, or behave differently under the stress of a visibly ticking countdown combined with visible connectivity problems --- an interaction this model does not represent. As noted at prototype-build time, an incomplete-answer scenario would likely widen, not narrow, the gap between Baseline A and the two periodic strategies, but that is a hypothesis for follow-up experiments (\S\ref{sec:fw-incomplete}), not a finding of this one.
+
+\subsection{Byte-size and network model are estimates, not measurements}
+\label{sec:lim-byte}
+
+Payload sizes (\url{prototype/encoding.js}: $\sim$28~B per delta entry, $\sim$22~B per full-snapshot entry, etc.) are reasoned estimates of JSON body size, not captured from a real HTTP exchange, and exclude transport-layer overhead (TCP/TLS handshakes, HTTP headers) entirely. Because the same constants are applied uniformly to all three algorithms, the \textit{relative} comparisons in \S\ref{sec:results} are not sensitive to this simplification, but absolute byte figures should not be quoted as real-world bandwidth requirements without recalibrating against captured traffic. Separately, the network model computes a request's required transfer time once, from the bandwidth available at the moment it starts (\url{prototype/network-sim.js}), and does not re-derive throughput if bandwidth continues to drift mid-transfer in the degrading scenario --- a second-order inaccuracy in that one scenario.
+
+\subsection{Scope is single-session resilience, not cross-session resumability}
+\label{sec:lim-scope}
+
+This was a deliberate, explicit scope decision made before the design phase, on the grounds that the motivating platform has no accounts and no persistent student identity by design. Consequently, the conflict-resolution rule evaluated here (idempotent last-write-wins by local sequence number) is only ever exercised in a single-writer setting --- retries of the same client's own deltas --- and no multi-session or multi-device merge scenario was designed, implemented, or tested. The paper's conflict-resolution claims should be scoped accordingly; extending to true cross-session resumability would require re-evaluating conflict resolution under genuine concurrent writers, which this study does not address (\S\ref{sec:fw-multiwriter}).
+
+\subsection{Statistical power and parameter sensitivity}
+\label{sec:lim-power}
+
+Each scenario was run with 30 seeded trials. This is enough to establish the qualitative pattern reported in \S\ref{sec:results} (e.g., Baseline A's two total-loss trials out of 30 in the degrading scenario), but confidence intervals around the specific percentages were not computed, and neither the 15-second periodic interval nor the 5-minute grace window was varied systematically. A parameter sweep over sync interval and grace-window length --- trading transfer overhead against resilience more finely than the single configuration tested here --- is a natural next step (\S\ref{sec:fw-sweep}) before treating any specific interval choice as a recommendation.
+
+% ============================================================
+\section{Future work}
+\label{sec:futurework}
+
+\subsection{Calibrate connectivity scenarios against a measured trace}
+\label{sec:fw-calibrate}
+
+The five connectivity scenarios evaluated in \S\ref{sec:methods}--\ref{sec:results} were parameterized to be qualitatively consistent with descriptions of rural Eastern Indonesian connectivity in the motivating platform's own design notes and in the developing-region connectivity literature (\S\ref{sec:intro-background}, \S\ref{sec:intro-related}), not against a connectivity trace actually captured from a participating school (\S\ref{sec:lim-sim}). The most direct next step is to instrument a small number of student devices --- with appropriate consent and without interfering with an actual graded exam --- during a real monthly exam session, logging connectivity state transitions (not payload content) to produce an empirical up/down duration distribution. That distribution could then replace the log-normal approximation used here, either confirming the qualitative ordering of results reported in \S\ref{sec:results} or revealing a different regime (for instance, disconnections clustered at specific times, such as when many devices attempt their final submission simultaneously, rather than memoryless across the session) that this paper's model does not capture.
+
+\subsection{Instrument request frequency and energy cost independently of bytes}
+\label{sec:fw-energy}
+
+\S\ref{sec:disc-cost} noted that delta-sync's periodic synchronization attempts (dozens per session, more under intermittent conditions) represent radio and network activations that a bytes-transferred metric does not capture, and that this cost is plausibly relevant on the low-cost, shared classroom devices typical of this deployment context. A direct extension would instrument request count, and ideally measured energy draw, as its own reported metric on representative hardware, and would additionally support a joint optimization question this paper does not address: whether the periodic interval (fixed at 15 seconds throughout this study) trades transfer-efficiency and wake-up-frequency costs against each other in a way that has a defensible optimum, rather than being chosen once and held constant across all scenarios as it was here.
+
+\subsection{Parameter sensitivity sweep}
+\label{sec:fw-sweep}
+
+Related to \S\ref{sec:fw-energy}, neither the periodic synchronization interval nor the five-minute post-deadline grace period was varied systematically in this study (\S\ref{sec:lim-power}); both were fixed to a single configuration across all five connectivity scenarios. A sensitivity sweep across both parameters --- holding connectivity scenario fixed and varying interval and grace window --- would characterize the tradeoff surface between transfer overhead and resilience more precisely than the single operating point reported here, and would be a prerequisite to recommending specific parameter values for a production deployment rather than the illustrative values used in this prototype.
+
+\subsection{Model incomplete student sessions}
+\label{sec:fw-incomplete}
+
+The synthetic student model in \S\ref{sec:methods-student} always completes all 40 questions within the session window. Real students under time pressure may leave questions unanswered when the deadline arrives, which was hypothesized in \S\ref{sec:lim-student} to widen, not narrow, the gap between Baseline A's all-or-nothing exposure and the two periodic strategies' partial-credit behavior --- an incomplete session still concentrates Baseline A's entire, larger body of completed work into the same single fragile transmission. Testing this hypothesis directly requires extending the student model with a configurable completion-rate distribution and rerunning the comparison in \S\ref{sec:results}, rather than treating the claim as self-evident.
+
+\subsection{Resolve the stateless-backend tradeoff for production adoption}
+\label{sec:fw-tradeoff}
+
+\S\ref{sec:disc-tradeoff} identified, without resolving, the architectural cost of adopting delta-sync in the motivating platform's actual production backend: meaningful mid-session partial-state acknowledgment requires some server-side accumulation of state between a session's start and its end, which departs from that backend's current, deliberately stateless design. Before any production adoption, this requires its own design and security review --- independent of this paper's efficiency and resilience claims --- covering at minimum: the mechanism and correctness of automatic expiry for any partial-session buffer; whether an opaque per-session token could be correlated with student identity before a final submission is made; and the operational cost of the chosen storage mechanism (for example, a time-to-live-bounded key-value entry) at full classroom and school-wide scale. This paper's contribution is the algorithm and its quantified efficiency/resilience tradeoff, not a production security clearance for deploying it.
+
+\subsection{Extend to genuine cross-session, multi-writer conflict resolution}
+\label{sec:fw-multiwriter}
+
+This paper's scope was deliberately narrowed to single-session, single-writer resilience (\S\ref{sec:design-scope}, \S\ref{sec:lim-scope}), consistent with the motivating platform's current account-free design. Should that platform's requirements later change --- for instance, to support resuming an interrupted attempt across devices or after a longer absence than the current grace period accommodates --- the idempotent, sequence-stamped last-write-wins rule validated here (\S\ref{sec:design-conflict}) would need to be replaced or extended with a rule capable of reconciling genuinely concurrent edits from two independent writers, most naturally by adopting the fuller conflict-free replicated data type framework this paper's rule only borrows a narrow property from \citep{ShapiroEtAl2011}. That extension was explicitly out of scope here and would warrant its own design and evaluation rather than being treated as a minor variation of the present algorithm.
+
+\subsection{Field pilot, if the above are addressed}
+\label{sec:fw-pilot}
+
+Contingent on \S\ref{sec:fw-calibrate}--\ref{sec:fw-tradeoff}, the natural terminus of this line of work is a small-scale field pilot --- for example, a single school or a subset of classrooms within one, opted in with appropriate consent --- comparing delta-sync against current platform behavior during an actual monthly certification exam, to test whether the simulation-based findings in \S\ref{sec:results} replicate under real device, network, and student behavior rather than their modeled approximations. This is listed last and explicitly contingent because it presumes the architectural tradeoff in \S\ref{sec:fw-tradeoff} has already been resolved and accepted for production use; it is not a next immediate step from the current prototype.
+
+% ============================================================
+\section*{Code and Data Availability}
+\addcontentsline{toc}{section}{Code and Data Availability}
+\label{sec:availability}
+
+\textit{[PLACEHOLDER --- confirm before submission]}
+
+All simulation code (connectivity model, synthetic student model, the delta-sync and baseline clients, and the experiment orchestrator), raw per-trial output, and aggregated summary tables referenced throughout this paper are contained in a self-standing research folder, independent of and without modifying the motivating platform's production codebase. Exact repository/DOI/archival details to be added at submission (\url{prototype/}, \url{measurements/results.csv}, \url{measurements/summary.md}).
+
+% ============================================================
+\section*{AI Disclosure}
+\addcontentsline{toc}{section}{AI Disclosure}
+
+\textit{[PLACEHOLDER --- edit to match venue requirements]}. Portions of this manuscript's drafting, literature verification, simulation code, and LaTeX formatting were prepared with AI-assisted tools. All claims, citations, and numerical results were reviewed and verified against primary sources and simulation output by the author(s) prior to submission.
+
+% ============================================================
+\bibliography{references}
+
+\end{document}
