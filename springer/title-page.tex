@@ -1,0 +1,68 @@
+% ============================================================
+% Title Page (uploaded separately from the blinded manuscript,
+% per this journal's double-blind review process). Contains the
+% title, author/affiliation/corresponding-author information, and
+% the Statements and Declarations section, per the journal's
+% Title Page requirements -- none of this goes in the blinded
+% manuscript body sent to reviewers.
+% ============================================================
+
+\documentclass[sn-apa,pdflatex]{sn-jnl}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{multirow}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{amsthm}
+\usepackage{mathrsfs}
+\usepackage[title]{appendix}
+\usepackage{xcolor}
+\usepackage{textcomp}
+\usepackage{manyfoot}
+\usepackage{booktabs}
+\usepackage{geometry}
+\usepackage{enumitem}
+\usepackage{array}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=black,
+  citecolor=black,
+  urlcolor=blue!60!black,
+  pdfauthor={Moch Mirza Ilham Tontowi},
+  pdftitle={Title Page -- Adaptive Delta-Sync for Intermittent-Connectivity Educational Platforms}
+}
+
+\raggedbottom
+
+\begin{document}
+
+\title[Adaptive Delta-Sync for Intermittent-Connectivity Educational Platforms]{Adaptive Delta-Sync for Intermittent-Connectivity Educational Platforms: A Simulation-Based Evaluation Against Full-State Synchronization}
+
+\author*[1]{\fnm{Moch Mirza Ilham} \sur{Tontowi}}\email{mirza.tontowi@smaaveros.sch.id}
+
+\affil*[1]{\orgname{Yayasan Pendidikan Sains Averos}, \orgaddress{\country{Indonesia}}}
+
+\maketitle
+
+\vspace{12pt}
+\section*{Statements and Declarations}
+
+\noindent\textbf{Funding.} The author received no specific funding for this research.
+
+\noindent\textbf{Competing interests.} The author declares no competing interests.
+
+\noindent\textbf{Ethics approval.} Not applicable. This study is a discrete-event simulation using synthetic (non-human-subject) data; no human participants, human data, or vertebrate/higher-invertebrate experiments were involved.
+
+\noindent\textbf{Consent to participate.} Not applicable.
+
+\noindent\textbf{Consent for publication.} Not applicable.
+
+\noindent\textbf{Availability of data and materials.} All raw per-trial output and aggregated summary tables referenced throughout this paper are publicly available at \url{https://github.com/mmirza01-uco/adaptive-delta-sync} (\texttt{measurements/results.csv}, \texttt{measurements/summary.md}).
+
+\noindent\textbf{Code availability.} All simulation code (connectivity model, synthetic student model, the delta-sync and baseline clients, and the experiment orchestrator) is publicly available at \url{https://github.com/mmirza01-uco/adaptive-delta-sync} (\texttt{prototype/}), developed independently of, and without modifying, the motivating platform's production codebase.
+
+\noindent\textbf{Authors' contributions.} M.M.I.T. conceived the study, designed the algorithm and simulation methodology, implemented the code, analyzed the results, and wrote the manuscript.
+
+\end{document}
