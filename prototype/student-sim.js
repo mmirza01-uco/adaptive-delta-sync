@@ -24,7 +24,7 @@ function questionIds(level) {
  * order (students don't necessarily answer in id order). ~25% of questions
  * get a later revision event simulating a change of mind.
  */
-function buildAnswerSchedule(rng, level, examDurationMs) {
+function buildAnswerSchedule(rng, level, examDurationMs, completionRate = 1.0) {
   const ids = questionIds(level);
   // Shuffle order in which questions get tackled.
   const order = ids.slice();
@@ -33,14 +33,22 @@ function buildAnswerSchedule(rng, level, examDurationMs) {
     [order[i], order[j]] = [order[j], order[i]];
   }
 
+  // Incomplete-session model: a student under time pressure may not reach every
+  // question. Answer only `answered` of the 40 (rounded), still spread across
+  // the whole window — the remaining questions are simply never answered. At
+  // completionRate = 1.0 this reduces exactly to the original all-40 schedule.
+  const answered = Math.max(1, Math.min(order.length, Math.round(completionRate * order.length)));
+  const tackled = order.slice(0, answered);
+
   const startBuffer = 0.02 * examDurationMs;
   const endBuffer = 0.05 * examDurationMs;
   const usable = examDurationMs - startBuffer - endBuffer;
 
   const events = [];
-  order.forEach((qid, i) => {
-    // Spread roughly evenly with jitter, not a hard grid.
-    const base = startBuffer + (usable * (i + rng() * 0.6)) / order.length;
+  tackled.forEach((qid, i) => {
+    // Spread roughly evenly with jitter across the full window, over however
+    // many questions the student actually reaches.
+    const base = startBuffer + (usable * (i + rng() * 0.6)) / tackled.length;
     const t = Math.min(Math.max(base, startBuffer), examDurationMs - endBuffer);
     const value = simulatedAnswerValue(rng, qid);
     events.push({ t, qid, value });

@@ -13,6 +13,21 @@ const FINAL_METADATA_BYTES = 90;  // nama + kelas + "grade me now" flag, sent on
 const ACK_BYTES = 20;             // small ack body (delta ack or full-sync ack)
 const CERT_BYTES = 220;           // signed certificate payload on a passing grade call
 
+// --- Energy model (illustrative, activation-dominated) ---------------------
+// A pure bytes-transferred metric misses that each sync attempt is a radio /
+// network activation with its own energy cost, largely independent of payload
+// size (ramp-up + tail energy on cellular/wifi). These constants are ORDER-OF-
+// MAGNITUDE illustrative, not measured on hardware; they exist so the paper can
+// report a relative energy-proxy axis alongside bytes, not an absolute Joule
+// prediction. Because activation cost >> per-byte cost, this proxy is dominated
+// by attempt COUNT — which is exactly the axis a bytes-only metric hides.
+const ENERGY_PER_ACTIVATION_J = 5.0;    // radio ramp + tail per transmission attempt
+const ENERGY_PER_BYTE_J = 1e-5;         // marginal transfer energy per body byte
+
+function energyProxyJoules(attempts, totalBytes) {
+  return attempts * ENERGY_PER_ACTIVATION_J + totalBytes * ENERGY_PER_BYTE_J;
+}
+
 function deltaPayloadBytes(numChanges) {
   return ENVELOPE_BYTES + numChanges * PER_DELTA_BYTES;
 }
@@ -28,6 +43,9 @@ module.exports = {
   FINAL_METADATA_BYTES,
   ACK_BYTES,
   CERT_BYTES,
+  ENERGY_PER_ACTIVATION_J,
+  ENERGY_PER_BYTE_J,
   deltaPayloadBytes,
   fullSnapshotBytes,
+  energyProxyJoules,
 };

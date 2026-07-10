@@ -46,6 +46,22 @@ const SCENARIOS = {
     baseLatencyMs: 150,
     jitterMs: 80,
   },
+  degrading_severe: {
+    // Harsher degradation: connectivity collapses harder toward the deadline,
+    // so end-of-session submissions fail in a larger fraction of trials. This
+    // populates the failure regime that `degrading` only reaches in ~2/30
+    // seeds, letting the resilience contrast be estimated with tighter CIs
+    // rather than resting on a couple of trials.
+    label: 'Severely degrading over the exam (heavy contention collapse)',
+    meanUpMs: 75 * 1000,
+    meanDownMs: 20 * 1000,
+    meanUpMsEnd: 20 * 1000,
+    meanDownMsEnd: 360 * 1000,
+    bandwidthBytesPerSec: 80_000,
+    bandwidthBytesPerSecEnd: 8_000,
+    baseLatencyMs: 200,
+    jitterMs: 120,
+  },
 };
 
 module.exports = { SCENARIOS };
